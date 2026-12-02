@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KGV-Rechner</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1a1d21; --muted: #5f6b7a;
+    --line: #e1e5ea; --accent: #2f6fed;
+    --ok-bg: #e3f5e8; --ok: #1b7a3a;
+    --warn-bg: #fdecc8; --warn: #8a5a00;
+    --na-bg: #eceff3; --na: #5f6b7a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171b; --card: #1c2025; --text: #e8eaed; --muted: #9aa5b1;
+      --line: #2c323a; --accent: #6b9bff;
+      --ok-bg: #173824; --ok: #6fd18c;
+      --warn-bg: #3d2f10; --warn: #f0c060;
+      --na-bg: #272c33; --na: #9aa5b1;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { margin: 0 0 4px; font-size: 1.6rem; }
+  h2 { font-size: 1.15rem; margin: 28px 0 10px; }
+  .sub, .hint, .meta, footer { color: var(--muted); font-size: 0.9rem; }
+  form { display: flex; gap: 8px; margin-top: 16px; }
+  input {
+    flex: 1; padding: 10px 12px; font-size: 1rem; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--card); color: var(--text);
+  }
+  button {
+    padding: 10px 18px; font-size: 1rem; border: 0; border-radius: 8px;
+    background: var(--accent); color: #fff; cursor: pointer;
+  }
+  button:disabled { opacity: 0.6; cursor: wait; }
+  #status { min-height: 1.5em; margin-top: 10px; }
+  #status.error { color: #c0392b; }
+  .card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: 12px; padding: 18px; margin-top: 12px;
+  }
+  .card h2 { margin: 0 0 12px; }
+  .card h2 small { color: var(--muted); font-weight: 400; margin-left: 6px; }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; }
+  .fact { display: flex; flex-direction: column; }
+  .fact .label { color: var(--muted); font-size: 0.85rem; }
+  .fact strong { font-size: 1.25rem; }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 0.9rem; font-weight: 600; }
+  .badge.ok { background: var(--ok-bg); color: var(--ok); }
+  .badge.warn { background: var(--warn-bg); color: var(--warn); }
+  .badge.na { background: var(--na-bg); color: var(--na); }
+  .notes { margin: 14px 0 0; padding-left: 20px; color: var(--warn); }
+  .meta { margin: 14px 0 0; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: var(--card); }
+  footer { margin-top: 36px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>KGV-Rechner</h1>
+  <p class="sub">Aktien-Symbol eingeben, das KGV wird aus Kurs und Gewinn der letzten zwölf Monate berechnet.</p>
+
+  <form id="form">
+    <input id="symbol" type="text" placeholder="z. B. VOW3.DE" maxlength="15"
+           autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+    <button id="go" type="submit">Berechnen</button>
+  </form>
+  <p class="hint">Beispiele: VOW3.DE (Xetra), SAP.DE, AAPL (USA), NOKIA.HE (Helsinki). Die Endung bestimmt die Börse.</p>
+
+  <div id="status" role="status"></div>
+  <section id="result"></section>
+
+  <h2>Zuletzt abgefragt</h2>
+  <div id="history"></div>
+
+  <footer>
+    Daten von Yahoo Finance (inoffizielle Schnittstelle), ohne Gewähr.
+    Dies ist eine Rechenhilfe und keine Anlageberatung.
+  </footer>
+</main>
+
+<script>
+  // Der Publishable-Key ist für den Browser gedacht und darf öffentlich stehen.
+  // Geschützt werden die Daten durch die Zugriffsregeln in der Datenbank (RLS).
+  const SUPABASE_URL = "https://pdmngeylixmneoxsgayh.supabase.co";
+  const PUBLISHABLE_KEY = "sb_publishable_9-nyrr-kI2OT4Pm-0SZOiw_8NhuggCB";
+  const SYMBOL_RE = /^[A-Za-z0-9.\-^=]{1,15}$/;
+
+  const $ = (id) => document.getElementById(id);
+
+  // Baut DOM-Elemente. Text wird nie als HTML eingefügt, daher sicher
+  // gegen Schadcode in Daten von außen.
+  function el(tag, cls, ...children) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    node.append(...children);
+    return node;
+  }
+
+  const num = (v, d = 2) =>
+    v === null || v === undefined || !Number.isFinite(Number(v))
+      ? "k. A."
+      : new Intl.NumberFormat("de-DE", {
+          minimumFractionDigits: d, maximumFractionDigits: d,
+        }).format(Number(v));
+  const pct = (v) => (v === null || v === undefined ? "k. A." : `${num(v, 1)} %`);
+  const when = (iso) => iso
+    ? new Date(iso).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })
+    : "k. A.";
+  const day = (iso) => iso ? new Date(iso).toLocaleDateString("de-DE") : "k. A.";
+
+  const CHECK = { ok: ["ok", "Plausibel"], warnung: ["warn", "Abweichung"] };
+  function badge(check) {
+    const [cls, label] = CHECK[check] ?? ["na", "Nicht prüfbar"];
+    return el("span", `badge ${cls}`, label);
+  }
+  function fact(label, value) {
+    return el("div", "fact", el("span", "label", label), el("strong", "", value));
+  }
+
+  function setStatus(text, isError = false) {
+    const s = $("status");
+    s.textContent = text;
+    s.className = isError ? "error" : "";
+  }
+
+  async function fetchStock(symbol) {
+    let res;
+    try {
+      res = await fetch(`${SUPABASE_URL}/functions/v1/fetch-stock`, {
+        method: "POST",
+        headers: { apikey: PUBLISHABLE_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ symbol }),
+      });
+    } catch {
+      throw new Error("Verbindung fehlgeschlagen (Netzwerk oder Browser-Sperre).");
+    }
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || body.message || `Fehler ${res.status}`);
+    return body;
+  }
+
+  function renderResult(body) {
+    const box = $("result");
+    box.replaceChildren();
+    const r = body.result;
+    if (!r) {
+      box.append(el("p", "hint", "Keine Daten gefunden."));
+      return;
+    }
+
+    const card = el("div", "card",
+      el("h2", "", r.name ?? r.symbol, el("small", "", r.symbol)),
+      el("div", "facts",
+        fact("Kurs", `${num(r.price)} ${r.price_currency ?? ""}`.trim()),
+        fact("Gewinn je Aktie (12 Monate)", num(r.diluted_eps)),
+        fact("KGV (berechnet)", num(r.pe_ratio, 1)),
+        fact("KGV (Yahoo)", num(r.yahoo_trailing_pe, 1)),
+        fact("Abweichung", pct(r.pe_deviation_pct)),
+        fact("Plausibilität", badge(r.pe_check)),
+      ),
+    );
+
+    const notes = el("ul", "notes");
+    if (r.pe_ratio === null || r.pe_ratio === undefined) {
+      notes.append(el("li", "",
+        "Kein KGV berechenbar: Der Gewinn je Aktie fehlt oder ist negativ, " +
+        "oder Kurs- und Berichtswährung unterscheiden sich."));
+    }
+    for (const w of body.warnings ?? []) notes.append(el("li", "", w));
+    if (notes.children.length) card.append(notes);
+
+    card.append(el("p", "meta",
+      `Gewinn-Stand: ${day(r.eps_period_end)} · Kurs vom ${when(r.price_fetched_at)} · ` +
+      (body.source === "cache" ? "aus Zwischenspeicher" : "frisch von Yahoo")));
+    box.append(card);
+  }
+
+  async function loadHistory() {
+    const box = $("history");
+    const url = `${SUPABASE_URL}/rest/v1/pe_ratio` +
+      "?select=symbol,name,price,price_currency,pe_ratio,yahoo_trailing_pe,pe_check,price_fetched_at" +
+      "&order=price_fetched_at.desc.nullslast&limit=20";
+    try {
+      const res = await fetch(url, { headers: { apikey: PUBLISHABLE_KEY } });
+      if (!res.ok) throw new Error(`Fehler ${res.status}`);
+      const rows = await res.json();
+      if (!rows.length) {
+        box.replaceChildren(el("p", "hint", "Noch keine Abfragen."));
+        return;
+      }
+      const head = el("tr", "", ...["Symbol", "Name", "Kurs", "KGV", "KGV Yahoo", "Check", "Stand"]
+        .map((h) => el("th", "", h)));
+      const body = el("tbody", "");
+      for (const r of rows) {
+        const tr = el("tr", "",
+          el("td", "", r.symbol),
+          el("td", "", r.name ?? "k. A."),
+          el("td", "", `${num(r.price)} ${r.price_currency ?? ""}`.trim()),
+          el("td", "", num(r.pe_ratio, 1)),
+          el("td", "", num(r.yahoo_trailing_pe, 1)),
+          el("td", "", badge(r.pe_check)),
+          el("td", "", when(r.price_fetched_at)),
+        );
+        tr.addEventListener("click", () => {
+          $("symbol").value = r.symbol;
+          run(r.symbol);
+        });
+        body.append(tr);
+      }
+      box.replaceChildren(el("div", "table-wrap",
+        el("table", "", el("thead", "", head), body)));
+    } catch (e) {
+      box.replaceChildren(el("p", "hint", `Verlauf konnte nicht geladen werden: ${e.message}`));
+    }
+  }
+
+  async function run(symbol) {
+    $("go").disabled = true;
+    setStatus("Lade Daten …");
+    $("result").replaceChildren();
+    try {
+      const body = await fetchStock(symbol);
+      setStatus("");
+      renderResult(body);
+      await loadHistory();
+    } catch (e) {
+      setStatus(e.message, true);
+    } finally {
+      $("go").disabled = false;
+    }
+  }
+
+  $("form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const symbol = $("symbol").value.trim().toUpperCase();
+    if (!SYMBOL_RE.test(symbol)) {
+      setStatus("Bitte ein gültiges Symbol eingeben, z. B. VOW3.DE.", true);
+      return;
+    }
+    run(symbol);
+  });
+
+  loadHistory();
+</script>
+</body>
+</html>
