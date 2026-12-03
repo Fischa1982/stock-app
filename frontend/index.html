@@ -193,7 +193,7 @@
   async function loadHistory() {
     const box = $("history");
     const url = `${SUPABASE_URL}/rest/v1/pe_ratio` +
-      "?select=symbol,name,price,price_currency,pe_ratio,yahoo_trailing_pe,pe_check,price_fetched_at" +
+      "?select=symbol,name,price,price_currency,pe_ratio,yahoo_trailing_pe,pe_check,price_fetched_at,industry" +
       "&order=price_fetched_at.desc.nullslast&limit=20";
     try {
       const res = await fetch(url, { headers: { apikey: PUBLISHABLE_KEY } });
