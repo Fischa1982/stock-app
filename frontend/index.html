@@ -203,7 +203,7 @@
         box.replaceChildren(el("p", "hint", "Noch keine Abfragen."));
         return;
       }
-      const head = el("tr", "", ...["Symbol", "Name", "Kurs", "KGV", "KGV Yahoo", "Check", "Stand"]
+      const head = el("tr", "", ...["Symbol", "Name", "Kurs", "KGV", "KGV Yahoo", "Check", "Stand", "Branche"]
         .map((h) => el("th", "", h)));
       const body = el("tbody", "");
       for (const r of rows) {
@@ -215,6 +215,7 @@
           el("td", "", num(r.yahoo_trailing_pe, 1)),
           el("td", "", badge(r.pe_check)),
           el("td", "", when(r.price_fetched_at)),
+          el("td", "", r.industry ?? "k. A.")
         );
         tr.addEventListener("click", () => {
           $("symbol").value = r.symbol;
