@@ -172,6 +172,8 @@
         fact("Plausibilität", badge(r.pe_check)),
         fact("Sektor", r.sector ?? "k. A."),
         fact("Branche", r.industry ?? "k. A."),
+        fact("KGV (erwartet)", num(r.forward_pe, 1)),
+        fact("KBV", num(r.price_to_book, 2)),
       ),
     );
 
@@ -193,7 +195,7 @@
   async function loadHistory() {
     const box = $("history");
     const url = `${SUPABASE_URL}/rest/v1/pe_ratio` +
-      "?select=symbol,name,price,price_currency,pe_ratio,yahoo_trailing_pe,pe_check,price_fetched_at,industry" +
+      "?select=symbol,name,price,price_currency,pe_ratio,yahoo_trailing_pe,pe_check,price_fetched_at,industry,forward_pe,price_to_book" +
       "&order=price_fetched_at.desc.nullslast&limit=20";
     try {
       const res = await fetch(url, { headers: { apikey: PUBLISHABLE_KEY } });
@@ -203,7 +205,7 @@
         box.replaceChildren(el("p", "hint", "Noch keine Abfragen."));
         return;
       }
-      const head = el("tr", "", ...["Symbol", "Name", "Kurs", "KGV", "KGV Yahoo", "Check", "Stand", "Branche"]
+      const head = el("tr", "", ...["Symbol", "Name", "Kurs", "KGV", "KGV Yahoo", "Check", "Stand", "Branche", "KGV erw.", "KBV"]
         .map((h) => el("th", "", h)));
       const body = el("tbody", "");
       for (const r of rows) {
@@ -215,7 +217,9 @@
           el("td", "", num(r.yahoo_trailing_pe, 1)),
           el("td", "", badge(r.pe_check)),
           el("td", "", when(r.price_fetched_at)),
-          el("td", "", r.industry ?? "k. A.")
+          el("td", "", r.industry ?? "k. A."),
+          el("td", "", num(r.forward_pe, 1)),
+          el("td", "", num(r.price_to_book, 2))
         );
         tr.addEventListener("click", () => {
           $("symbol").value = r.symbol;

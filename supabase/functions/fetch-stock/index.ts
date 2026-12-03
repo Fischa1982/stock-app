@@ -188,6 +188,10 @@ Deno.serve(async (req) => {
       }
     }
 
+    // Zusatzkennzahlen von Yahoo (nur sinnvoll, wenn positiv)
+    const forwardPe = isNum(quote.forwardPE) && quote.forwardPE > 0 ? quote.forwardPE : null;
+    const priceToBook = isNum(quote.priceToBook) && quote.priceToBook > 0 ? quote.priceToBook : null;
+
     // 5. Speichern
     const stockRow: Record<string, unknown> = {
       symbol: sym,
@@ -215,6 +219,10 @@ Deno.serve(async (req) => {
       pe_calculated: peCalc,
       pe_deviation_pct: peDeviation,
       pe_check: peCheck,
+      forward_pe: forwardPe,
+      eps_forward: isNum(quote.epsForward) ? quote.epsForward : null,
+      price_to_book: priceToBook,
+      book_value: isNum(quote.bookValue) ? quote.bookValue : null,
     });
     if (e2) throw e2;
 
