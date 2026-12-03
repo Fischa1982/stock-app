@@ -170,6 +170,8 @@
         fact("KGV (Yahoo)", num(r.yahoo_trailing_pe, 1)),
         fact("Abweichung", pct(r.pe_deviation_pct)),
         fact("Plausibilität", badge(r.pe_check)),
+        fact("Sektor", r.sector ?? "k. A."),
+        fact("Branche", r.industry ?? "k. A."),
       ),
     );
 

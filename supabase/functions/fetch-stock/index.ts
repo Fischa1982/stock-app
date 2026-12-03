@@ -1,5 +1,6 @@
 import YahooFinance from "npm:yahoo-finance2@4";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { checkLimits } from "./ratelimit.ts";
 
 const yf = new YahooFinance();
 
@@ -16,6 +17,7 @@ const db = createClient(Deno.env.get("SUPABASE_URL")!, getSecretKey(), {
 });
 
 const FRESH_MS = 10 * 60 * 1000; // Daten jünger als 10 Minuten nicht neu laden
+const PROFILE_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000; // Sektor/Branche selten neu
 const WARN_THRESHOLD_PCT = 5; // Abweichung zu Yahoos KGV in Prozent
 
 const corsHeaders = {
@@ -59,7 +61,8 @@ Deno.serve(async (req) => {
 
     // 1. Schon frisch in der DB?
     const { data: existing } = await db
-      .from("stocks").select("id").eq("symbol", sym).maybeSingle();
+      .from("stocks").select("id, profile_fetched_at").eq("symbol", sym)
+      .maybeSingle();
     if (existing) {
       const { data: last } = await db
         .from("price_snapshots").select("fetched_at")
@@ -71,6 +74,25 @@ Deno.serve(async (req) => {
           .maybeSingle();
         return json({ source: "cache", result: row });
       }
+    }
+
+    // 1b. Rate Limit (nur für Abrufe, die Yahoo belasten)
+    const limit = await checkLimits(db, req, getSecretKey());
+    if (!limit.allowed) {
+      return new Response(
+        JSON.stringify({
+          error:
+            `Zu viele Abfragen. Bitte in ${limit.retryAfter} Sekunden erneut versuchen.`,
+        }),
+        {
+          status: 429,
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "application/json",
+            "Retry-After": String(limit.retryAfter),
+          },
+        },
+      );
     }
 
     // 2. Kurs von Yahoo
@@ -88,6 +110,28 @@ Deno.serve(async (req) => {
       warnings.push(
         `Währungen verschieden: Kurs ${quote.currency}, Bericht ${quote.financialCurrency}`,
       );
+    }
+
+    // 2b. Sektor und Branche (ändern sich selten, daher nur gelegentlich laden)
+    const profileAge = existing?.profile_fetched_at
+      ? Date.now() - new Date(existing.profile_fetched_at).getTime()
+      : Infinity;
+    let sector: string | null = null;
+    let industry: string | null = null;
+    let profileLoaded = false;
+    if (profileAge > PROFILE_MAX_AGE_MS) {
+      try {
+        const summary = await yf.quoteSummary(
+          sym,
+          { modules: ["assetProfile"] },
+          { validateResult: false },
+        );
+        sector = summary?.assetProfile?.sector ?? null;
+        industry = summary?.assetProfile?.industry ?? null;
+        profileLoaded = true;
+      } catch (e) {
+        warnings.push(`Profil-Abruf fehlgeschlagen: ${String(e)}`);
+      }
     }
 
     // 3. TTM-Gewinn von Yahoo
@@ -145,17 +189,21 @@ Deno.serve(async (req) => {
     }
 
     // 5. Speichern
+    const stockRow: Record<string, unknown> = {
+      symbol: sym,
+      name: quote.longName ?? quote.shortName ?? null,
+      exchange: quote.fullExchangeName ?? null,
+      currency: quote.currency ?? null,
+    };
+    if (profileLoaded) {
+      stockRow.sector = sector;
+      stockRow.industry = industry;
+      stockRow.profile_fetched_at = new Date().toISOString();
+    }
+
     const { data: stock, error: e1 } = await db
       .from("stocks")
-      .upsert(
-        {
-          symbol: sym,
-          name: quote.longName ?? quote.shortName ?? null,
-          exchange: quote.fullExchangeName ?? null,
-          currency: quote.currency ?? null,
-        },
-        { onConflict: "symbol" },
-      )
+      .upsert(stockRow, { onConflict: "symbol" })
       .select("id").single();
     if (e1) throw e1;
 
